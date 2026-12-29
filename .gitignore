@@ -1,0 +1,11 @@
+data/
+node_modules/
+*.log
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+dist/
