@@ -250,7 +250,7 @@ func (p *Pair) hotline() {
 		if p.hotOff {
 			ip = ""
 		}
-		if ip != bound {
+		if ip != bound || (ip != "" && p.hotLn == nil) {
 			if p.hotLn != nil {
 				p.hotLn.Close()
 				p.hotLn, p.hotAddr = nil, ""
@@ -263,7 +263,7 @@ func (p *Pair) hotline() {
 				}
 				if ln, err := net.Listen("tcp", net.JoinHostPort(ip, fmt.Sprint(port))); err == nil {
 					p.hotLn, p.hotAddr, bound = ln, ln.Addr().String(), ip
-					go (&http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}).Serve(ln)
+					go p.serveHotline(ln, mux)
 					log.Printf("이중화: 핫라인에서 듣습니다 (%s)", p.hotAddr)
 				}
 			}
@@ -280,6 +280,17 @@ func (p *Pair) hotline() {
 			return
 		case <-time.After(min(3*time.Second, 3*p.po.Tick)):
 		}
+	}
+}
+
+// serveHotline은 ln에서 요청을 받는다. 포트가 끊겨 끝나면 ln을 비워서 hotline이 다시 열게 한다.
+func (p *Pair) serveHotline(ln net.Listener, h http.Handler) {
+	_ = (&http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}).Serve(ln)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.hotLn == ln {
+		ln.Close()
+		p.hotLn, p.hotAddr = nil, ""
 	}
 }
 
@@ -357,7 +368,29 @@ func (p *Pair) why(format string, args ...any) {
 	}
 }
 
+// reopen은 합의 저장소의 포트가 끊겼으면 App을 내린다. 역할과 데이터는 그대로다. 같은 역할로 다시 띄우는 일은
+// asPrimary와 asStandby가 한다 (App이 없으면 띄운다).
+func (p *Pair) reopen() {
+	app := p.app.Load()
+	if app == nil {
+		return
+	}
+	select {
+	case <-app.Broken():
+	default:
+		return
+	}
+	log.Printf("이중화: 끊긴 포트를 다시 열려고 서버를 내렸다가 띄웁니다")
+	p.app.Store(nil)
+	if role, _ := p.role(); role == pair.Primary {
+		app.Close()
+	} else {
+		app.shutNow() // 주 노드가 이 노드에 닿지 못해 합의 저장소가 답하지 않을 수 있다
+	}
+}
+
 func (p *Pair) tick(manual bool) {
+	p.reopen()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	st, err := pair.Ask(ctx, p.client, p.po.PeerURL, p.opt.ClusterSecret)

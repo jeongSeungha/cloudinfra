@@ -305,6 +305,9 @@ func New(opt Options) (*App, error) {
 	return app, nil
 }
 
+// Broken은 듣던 포트가 끊겨 이 App을 내리고 다시 띄워야 할 때 닫힌다.
+func (a *App) Broken() <-chan struct{} { return a.node.Broken() }
+
 // Close는 서버를 내린다. 여러 번 불러도 된다.
 func (a *App) Close() (err error) {
 	a.closing.Do(func() {

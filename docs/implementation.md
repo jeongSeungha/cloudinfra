@@ -121,6 +121,7 @@ flowchart TB
 | `internal/storage` | 파일 저장소. 파일 내용을 해시 이름으로 저장한다 |
 | `internal/web` | 웹 화면의 파일(HTML, CSS, JavaScript)을 실행 파일에 넣어 두고 내보낸다 |
 | `internal/secrets` | 비밀번호 해시, API 키 생성, 임의 ID 생성 |
+| `internal/listen` | 듣던 포트가 끊겼는지, 다시 열 수 있는지 알아보기 |
 | `internal/config` | 한도 값과 환경 변수 |
 | `internal/apierr` | 오류 응답의 형식 (HTTP 상태, 오류 코드, 메시지) |
 | `internal/version` | 프로그램의 버전. 번호는 `VERSION` 파일에 있고, 빌드한 커밋은 Go가 실행 파일에 넣은 값에서 읽는다 (5.1의 "버전") |
@@ -603,8 +604,9 @@ DB를 만들 때 엔진을 고른다. MariaDB를 켠 노드에서는 MariaDB가 
 
 | 파일 | 줄 | 기능 |
 |---|---|---|
-| `cmd/cloudinfra/main.go` | 151 | 환경 변수를 읽어 서버를 띄운다. 노드가 2개면 이중화(`Pair`), 아니면 `App`. `promote`, `tls`, `version` 명령 |
+| `cmd/cloudinfra/main.go` | 258 | 환경 변수를 읽어 서버를 띄운다. 노드가 2개면 이중화(`Pair`), 아니면 `App`. `promote`, `tls`, `version` 명령 |
 | `internal/version/version.go` | 57 | 프로그램의 버전: `VERSION` 파일의 번호에 빌드한 커밋을 붙인다 |
+| `internal/listen/listen.go` | 30 | 듣던 포트가 끊겨서 난 오류인지, 그 포트가 비어 있는지 확인 |
 | `internal/config/config.go` | 213 | 환경 변수 전체와 기본 한도 값 |
 
 **2. 요청이 들어와서 나가기까지** (`internal/server`)
@@ -667,7 +669,7 @@ DB를 만들 때 엔진을 고른다. MariaDB를 켠 노드에서는 MariaDB가 
 
 | 파일 | 줄 | 기능 |
 |---|---|---|
-| `internal/cluster/cluster.go` | 314 | 프로그램 안에서 etcd를 띄운다. 노드 등록(주소, 버전)과 살아 있음 알리기. 이중화용: 사본 전용 구성원 넣기, 사본으로 새 클러스터 만들기 |
+| `internal/cluster/cluster.go` | 342 | 프로그램 안에서 etcd를 띄운다. 노드 등록(주소, 버전)과 살아 있음 알리기. 이중화용: 사본 전용 구성원 넣기, 사본으로 새 클러스터 만들기 |
 | `internal/redundancy/pair/pair.go` | 137 | 이중화의 작은 부품: 역할 파일(`pair.json`), 상태 묻기, 주소에 닿는지 확인, 핫라인 대역에서 자기 주소 찾기 |
 
 **7. 그 밖에**

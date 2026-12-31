@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,7 @@ import (
 	"github.com/jeongSeungha/cloudinfra/internal/apierr"
 	"github.com/jeongSeungha/cloudinfra/internal/control"
 	"github.com/jeongSeungha/cloudinfra/internal/database/mariadbd"
+	"github.com/jeongSeungha/cloudinfra/internal/listen"
 	"github.com/jeongSeungha/cloudinfra/internal/redundancy/replica"
 )
 
@@ -87,6 +89,9 @@ type mariaCtl struct {
 	epoch   uint64 // 지금 역할이 따르는 기록의 세대
 	primary string // 기록에 적힌 주 노드
 	missed  int    // 주 노드가 죽은 것으로 보인 횟수 (연속)
+
+	vacant int       // MariaDB의 포트가 비어 있던 횟수 (연속, tick만 쓴다)
+	probed time.Time // 그 포트를 마지막으로 확인한 때 (tick만 쓴다)
 
 	restarted time.Time // 죽은 MariaDB를 마지막으로 다시 띄우려 한 때 (tick만 쓴다)
 
@@ -247,7 +252,28 @@ func (c *mariaCtl) revive() {
 // synced는 이 노드의 MariaDB가 주 노드의 내용을 한 번이라도 온전히 받았는지(또는 주 노드였는지)다.
 func (c *mariaCtl) synced() bool { _, err := os.Stat(c.syncedFile()); return err == nil }
 
+// portLost는 MariaDB는 살아 있는데 그 포트에서 아무도 듣지 않는지다. 관리 연결은 유닉스 소켓이라 이것을 알 수 없다.
+// MariaDB는 끊긴 포트를 스스로 다시 열지 않는다. 다섯 바퀴마다 확인하고, 비어 있으면 다음 바퀴에 한 번 더 본다.
+// 주소가 기기에 없는 동안에는 다시 띄워도 뜨지 못하므로 끊긴 것으로 보지 않고 기다린다.
+func (c *mariaCtl) portLost() bool {
+	if c.opt.NoRestart || (c.vacant == 0 && time.Since(c.probed) < 5*c.opt.Tick) {
+		return false
+	}
+	c.probed = time.Now()
+	if !listen.Free(net.JoinHostPort(c.opt.Host, strconv.Itoa(c.srv.Port()))) {
+		c.vacant = 0
+		return false
+	}
+	c.vacant++
+	return c.vacant >= 2
+}
+
 func (c *mariaCtl) tick() {
+	if c.srv.Alive() && c.portLost() {
+		log.Printf("mariadb: 전용 MariaDB가 포트 %d에서 접속을 받지 않습니다. 내렸다가 다시 띄웁니다", c.srv.Port())
+		c.vacant = 0
+		c.srv.Terminate()
+	}
 	if !c.srv.Alive() {
 		c.revive()
 		return

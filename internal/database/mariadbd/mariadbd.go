@@ -338,6 +338,12 @@ func (s *Server) Stop() {
 	if s.db != nil {
 		s.db.Close()
 	}
+	s.Terminate()
+	os.RemoveAll(s.sockAt)
+}
+
+// Terminate는 프로세스만 내린다. 그 뒤에 Restart로 다시 띄울 수 있다. 정상 종료를 청하고, 30초 안에 끝나지 않으면 강제로 끝낸다.
+func (s *Server) Terminate() {
 	if cmd, done := s.proc(); cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
@@ -347,7 +353,6 @@ func (s *Server) Stop() {
 			<-done
 		}
 	}
-	os.RemoveAll(s.sockAt)
 }
 
 // Kill은 MariaDB를 정리할 틈 없이 끝낸다. 장애 시험에 쓴다.

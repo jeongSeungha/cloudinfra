@@ -62,6 +62,7 @@ func main() {
 	// 노드가 2개면 이중화, 1개나 3개 이상이면 지금까지처럼 과반수로 돈다.
 	var handler http.Handler
 	var closer interface{ Close() error }
+	var broken <-chan struct{} // 이중화에서는 Pair가 스스로 다시 띄우므로 비어 있다
 	if cfg.Pair() {
 		log.Printf("노드 %s: 이중화로 띄웁니다 (다른 노드: %s)", cfg.NodeName, cfg.PairNodeURL)
 		p, err := server.NewPair(opt, server.PairOptions{
@@ -78,14 +79,18 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		handler, closer = app, app
+		handler, closer, broken = app, app, app.Broken()
 	}
 	srv := &http.Server{Addr: cfg.Addr, Handler: handler, ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
-		<-ctx.Done()
+		select {
+		case <-ctx.Done():
+		case <-broken:
+			log.Print("끊긴 포트를 다시 열려고 끝냅니다. 서비스 관리자(runit, systemd)가 다시 띄웁니다.")
+		}
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
@@ -100,6 +105,11 @@ func main() {
 	}
 	if err := closer.Close(); err != nil {
 		log.Print(err)
+	}
+	select {
+	case <-broken:
+		os.Exit(1)
+	default:
 	}
 }
 
