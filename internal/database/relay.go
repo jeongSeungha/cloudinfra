@@ -8,18 +8,21 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/jeongSeungha/cloudinfra/internal/listen"
 )
 
 // Relay는 MariaDB 클라이언트의 접속을 받아 지금 주 노드의 MariaDB로 그대로 잇는다.
 // MariaDB의 프로토콜은 읽지 않고 바이트만 옮긴다. 로그인과 권한은 MariaDB가 맡는다.
 // 어느 노드의 중계로 붙어도 주 노드에 닿으므로, 클라이언트는 주 노드가 어디인지 몰라도 된다.
 type Relay struct {
-	ln     net.Listener
+	addr   net.Addr // 듣는 주소. 포트를 다시 열어도 같다
 	target func() (addr string, epoch uint64)
 	slots  chan struct{}
 	opt    RelayOptions
 
 	mu    sync.Mutex
+	ln    net.Listener // 끊기면 새로 연 것으로 바뀐다
 	conns map[*relayConn]struct{}
 	uses  map[netip.Addr]*relayUse // 주소별로 지금 열린 연결과 이번 분에 새로 연 횟수
 
@@ -71,7 +74,7 @@ func StartRelay(addr string, target func() (string, uint64), opt RelayOptions) (
 	if opt.Max <= 0 {
 		opt.Max = 64
 	}
-	r := &Relay{ln: ln, target: target, opt: opt, slots: make(chan struct{}, opt.Max), conns: map[*relayConn]struct{}{},
+	r := &Relay{ln: ln, addr: ln.Addr(), target: target, opt: opt, slots: make(chan struct{}, opt.Max), conns: map[*relayConn]struct{}{},
 		uses: map[netip.Addr]*relayUse{}, stop: make(chan struct{})}
 	r.wg.Add(2)
 	go r.accept()
@@ -87,13 +90,13 @@ func (r *Relay) Conns() int {
 }
 
 // Addr는 중계가 듣는 주소다.
-func (r *Relay) Addr() net.Addr { return r.ln.Addr() }
+func (r *Relay) Addr() net.Addr { return r.addr }
 
 // Close는 접속을 그만 받고 이어 둔 연결을 모두 닫는다.
 func (r *Relay) Close() {
 	close(r.stop)
-	r.ln.Close()
 	r.mu.Lock()
+	r.ln.Close()
 	for c := range r.conns {
 		c.close()
 	}
@@ -101,18 +104,54 @@ func (r *Relay) Close() {
 	r.wg.Wait()
 }
 
+// reopen은 끊긴 포트를 같은 주소로 다시 연다. 주소가 아직 기기에 없으면 실패하고, 부른 쪽이 잠시 뒤에 다시 부른다.
+func (r *Relay) reopen() (net.Listener, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	select {
+	case <-r.stop:
+		return nil, net.ErrClosed
+	default:
+	}
+	r.ln.Close()
+	ln, err := net.Listen("tcp", r.addr.String())
+	if err != nil {
+		return nil, err
+	}
+	r.ln = ln
+	return ln, nil
+}
+
 func (r *Relay) accept() {
 	defer r.wg.Done()
+	ln, lost := r.ln, false
 	for {
-		conn, err := r.ln.Accept()
+		conn, err := ln.Accept()
 		if err != nil {
 			select {
 			case <-r.stop:
 				return
 			default:
 			}
-			log.Printf("mariadb 중계: 접속을 받지 못했습니다: %v", err)
-			time.Sleep(100 * time.Millisecond)
+			if !listen.Dead(err) {
+				log.Printf("mariadb 중계: 접속을 받지 못했습니다: %v", err)
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
+			if !lost {
+				lost = true
+				log.Printf("mariadb 중계: 포트가 끊겼습니다. 다시 엽니다: %v", err)
+			}
+			if fresh, err := r.reopen(); err == nil {
+				ln, lost = fresh, false
+				log.Printf("mariadb 중계: 포트를 다시 열었습니다 (%s)", r.addr)
+				continue
+			}
+			select {
+			case <-r.stop:
+				return
+			case <-time.After(time.Second):
+			}
 			continue
 		}
 		ip := addrOf(conn.RemoteAddr())

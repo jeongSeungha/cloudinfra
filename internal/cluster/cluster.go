@@ -24,6 +24,7 @@ import (
 	"go.etcd.io/etcd/server/v3/etcdserver/api/v3client"
 	"go.uber.org/zap"
 
+	"github.com/jeongSeungha/cloudinfra/internal/listen"
 	"github.com/jeongSeungha/cloudinfra/internal/version"
 )
 
@@ -70,6 +71,7 @@ type Node struct {
 	stop   context.CancelFunc
 	done   chan struct{}
 	halt   sync.Once
+	broken chan struct{} // 포트가 끊겨 다시 띄워야 하면 닫힌다
 }
 
 type registration struct {
@@ -135,12 +137,38 @@ func Start(cfg Config, ready time.Duration) (*Node, error) {
 	}
 
 	ctx, stop := context.WithCancel(context.Background())
-	n := &Node{cfg: cfg, etcd: e, Client: v3client.New(e.Server), stop: stop, done: make(chan struct{})}
+	n := &Node{cfg: cfg, etcd: e, Client: v3client.New(e.Server), stop: stop, done: make(chan struct{}), broken: make(chan struct{})}
 	go n.keepRegistered(ctx)
+	go n.watchPorts(ctx, peer.Hostname())
 	return n, nil
 }
 
 func (n *Node) Name() string { return n.cfg.Name }
+
+// Broken은 합의 저장소의 포트가 끊겨 이 노드를 다시 띄워야 할 때 닫힌다. etcd는 끊긴 포트를 스스로 다시 열지 않는다.
+func (n *Node) Broken() <-chan struct{} { return n.broken }
+
+// watchPorts는 etcd가 포트에서 접속을 받지 못하게 됐다고 알리는지 지켜본다. 그 포트의 주소가 기기에 없는 동안에는
+// 다시 띄워도 뜨지 못하므로, 주소가 돌아온 뒤에 알린다.
+func (n *Node) watchPorts(ctx context.Context, host string) {
+	select {
+	case <-ctx.Done():
+		return
+	case err, ok := <-n.etcd.Err():
+		if !ok || ctx.Err() != nil {
+			return
+		}
+		log.Printf("합의 저장소의 포트가 끊겼습니다: %v", err)
+	}
+	for !listen.Here(host) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+	close(n.broken)
+}
 
 // keepRegistered는 "살아 있음" 키를 유지한다. 키에는 수명이 있어서, 이 프로세스가 죽거나
 // 과반수와 끊기면 저절로 사라진다. 다시 붙으면 새로 등록한다.
