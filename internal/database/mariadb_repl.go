@@ -579,6 +579,29 @@ func (m *Maria) waitingAck(ctx context.Context, connID int64) bool {
 	return strings.Contains(state.String, "semi-sync")
 }
 
+// ReplicationOK는 이 노드에서 본 복제가 정상인지다. 운영자에게 보여 줄 때 쓴다. copies는 주 노드에서 받은 Copies의 결과다.
+// 주 노드는 따라가는 쪽이 아니므로 Healthy로 볼 수 없다. 대신 모든 복제본이 살아 있고 같은 데까지 따라왔는지를 본다.
+func (m *Maria) ReplicationOK(ctx context.Context, copies []replica.CopyStatus) bool {
+	c := m.ctl
+	if c == nil {
+		return false
+	}
+	if role, _, _ := c.state(); role != "primary" {
+		return m.Healthy(ctx)
+	}
+	return c.synced() && allInSync(copies)
+}
+
+// allInSync는 모든 복제본이 살아 있고 주 노드와 같은 데까지 따라왔는지다. 복제본이 없으면 어긋난 것도 없으므로 참이다.
+func allInSync(copies []replica.CopyStatus) bool {
+	for _, c := range copies {
+		if !c.Alive || !c.InSync {
+			return false
+		}
+	}
+	return true
+}
+
 // Copies는 다른 노드의 MariaDB가 주 노드를 얼마나 따라왔는지 돌려준다.
 func (m *Maria) Copies(ctx context.Context) (seq uint64, copies []replica.CopyStatus) {
 	copies = []replica.CopyStatus{}

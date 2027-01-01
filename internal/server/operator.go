@@ -13,6 +13,7 @@ import (
 	"github.com/jeongSeungha/cloudinfra/internal/apierr"
 	"github.com/jeongSeungha/cloudinfra/internal/control"
 	"github.com/jeongSeungha/cloudinfra/internal/database"
+	"github.com/jeongSeungha/cloudinfra/internal/redundancy/replica"
 	"github.com/jeongSeungha/cloudinfra/internal/secrets"
 	"github.com/jeongSeungha/cloudinfra/internal/version"
 )
@@ -160,11 +161,12 @@ func (a *App) adminStatus(q *request) error {
 		if m.Managed() {
 			maria["primary"] = m.Primary()
 			maria["process_alive"] = a.maria != nil && a.maria.Alive()
-			maria["healthy"] = m.Healthy(ctx)
+			var copies []replica.CopyStatus
 			if m.Primary() == a.node.Name() {
-				seq, copies := m.Copies(ctx)
-				maria["position"], maria["copies"] = seq, copies
+				maria["position"], copies = m.Copies(ctx)
+				maria["copies"] = copies
 			}
+			maria["healthy"] = m.ReplicationOK(ctx, copies)
 		}
 	}
 	relay := map[string]any{"on": false}
