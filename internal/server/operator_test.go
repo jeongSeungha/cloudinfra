@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 운영자 계정은 가입이 아니라 이 기기에서 온 명령으로만 만든다.
@@ -118,4 +119,25 @@ func TestOperatorCommandResetsThePassword(t *testing.T) {
 	s.one.opt.Admins = "Kim"
 	want(t, s.call("GET", "/v1/admin/status", op, nil).errCode(), "operator_disabled", "session after removal")
 	want(t, s.login("OpsAdmin", "another-5678").status, 401, "login after removal")
+}
+
+// 운영자 화면의 복제 상태. 주 노드는 따라가는 쪽이 아니므로 복제본이 따라왔는지로 정한다.
+func TestOperatorSeesReplicationState(t *testing.T) {
+	tune := managed(t)
+	a, b := startPair(t, func(o *Options, _ *PairOptions) { tune(o); o.Admins = "OpsAdmin" })
+	b.waitHealthy()
+	a.one = a.pair.app.Load()
+	want(t, a.local(M{"name": "OpsAdmin", "password": "operator-1234"}).status, 201, "operator")
+	op := a.login("OpsAdmin", "operator-1234").json["token"].(string)
+	healthy := func(n *pnode) any {
+		m, _ := n.call("GET", "/v1/admin/status", op, nil).json["mariadb"].(M)
+		return m["healthy"]
+	}
+
+	eventually(t, 20*time.Second, "the primary is healthy while the standby follows", func() bool { return healthy(a) == true })
+	eventually(t, 20*time.Second, "the standby is healthy", func() bool { return healthy(b) == true })
+	b.stop()
+	eventually(t, 20*time.Second, "the primary is not healthy without the standby", func() bool { return healthy(a) == false })
+	b.restart()
+	eventually(t, 60*time.Second, "the primary is healthy again", func() bool { return healthy(a) == true })
 }

@@ -737,7 +737,7 @@ async function statusView() {
     : [rows([
       ['주 노드', m.primary ? h('code', {}, m.primary) : yes(false, '', '정해지지 않음')],
       [`이 노드(${sv.node})의 MariaDB 프로세스`, yes(m.process_alive, '떠 있음', '죽어 있음')],
-      ['이 노드의 복제 상태', yes(m.healthy, '정상', '정상이 아님')],
+      ['이 노드의 복제 상태', m.copies && m.copies.length === 0 && m.healthy ? h('span', { class: 'muted' }, '복제하지 않음') : yes(m.healthy, '정상', '정상이 아님')],
       m.copies && ['쓰기 순번', h('code', {}, String(m.position))],
     ]),
     m.copies && m.copies.length > 0 && table([
