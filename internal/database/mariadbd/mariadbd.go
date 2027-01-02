@@ -68,15 +68,24 @@ func Start(opt Options) (*Server, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	// MariaDB는 뜰 때 임시 폴더에 남은 임시 표를 지우는데, 다른 MariaDB가 쓰고 있는 것도 가리지 않는다.
+	// 기기의 임시 폴더를 같이 쓰면 서로의 임시 표를 지우게 되므로 따로 둔다.
+	tmp := filepath.Join(dir, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return nil, err
+	}
 	stopOrphan(filepath.Join(dir, "mariadbd.pid"))
 	if _, err := os.Stat(filepath.Join(data, "mysql")); err != nil {
 		// 만들다 만 폴더가 있으면 처음부터 다시 만든다
 		if err := os.RemoveAll(data); err != nil {
 			return nil, err
 		}
-		out, err := exec.Command(opt.tool("mariadb-install-db"), "--no-defaults", "--datadir="+data,
+		install := exec.Command(opt.tool("mariadb-install-db"), "--no-defaults", "--datadir="+data,
 			// 관리 계정의 이름을 직접 정해 준다. 주지 않으면 이 도구가 USER에서 읽는데, 서비스 관리자가 띄우면 USER가 없다.
-			"--auth-root-authentication-method=socket", "--auth-root-socket-user="+osUser(), "--skip-test-db").CombinedOutput()
+			"--auth-root-authentication-method=socket", "--auth-root-socket-user="+osUser(), "--skip-test-db")
+		// 이 도구는 모르는 옵션을 공백에서 잘라 넘기므로, 경로에 공백이 있어도 되게 환경 변수로 준다
+		install.Env = append(os.Environ(), "TMPDIR="+tmp)
+		out, err := install.CombinedOutput()
 		if err != nil {
 			return nil, fmt.Errorf("MariaDB의 데이터 폴더를 만들지 못했습니다: %v: %s", err, tail(out))
 		}
@@ -88,7 +97,7 @@ func Start(opt Options) (*Server, error) {
 	}
 	s := &Server{opt: opt, sock: filepath.Join(sockAt, "s"), sockAt: sockAt}
 	conf := filepath.Join(dir, "my.cnf")
-	if err := os.WriteFile(conf, []byte(s.config(data)), 0o600); err != nil {
+	if err := os.WriteFile(conf, []byte(s.config(data, tmp)), 0o600); err != nil {
 		os.RemoveAll(sockAt)
 		return nil, err
 	}
@@ -233,11 +242,12 @@ func osUser() string {
 
 // config는 설정 파일의 내용이다. 실행 중에 바꾼 설정은 재시작하면 사라지므로, 늘 같아야 하는 것은 여기에 둔다.
 // 읽기 전용으로 뜬다. 주 노드인지는 뜬 뒤에 서비스가 정해 준다.
-func (s *Server) config(data string) string {
+func (s *Server) config(data, tmp string) string {
 	var b strings.Builder
 	w := func(k, v string) { b.WriteString(k + "=" + v + "\n") }
 	b.WriteString("[mariadbd]\n")
 	w("datadir", data)
+	w("tmpdir", tmp)
 	w("socket", s.sock)
 	w("pid-file", filepath.Join(s.opt.Dir, "mariadbd.pid"))
 	w("port", strconv.Itoa(s.opt.Port))
