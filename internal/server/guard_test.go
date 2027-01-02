@@ -174,8 +174,10 @@ func TestRelayLimitsPerAddress(t *testing.T) {
 		tune(o)
 		o.Limits.DirectConnsPerIP, o.Limits.DirectConnsPerMinute = 2, 5
 	})
-	s.signup("kim")
+	key := s.signup("kim")
 	session := s.operator("Root")
+	// 밖에서 붙을 수 있는 계정이 하나도 없으면 MariaDB가 인사 직후에 접속을 끊어 동시 연결이 쌓이지 않는다
+	want(t, s.call("POST", "/v1/databases", key, M{"name": "shop", "user": "shop_app", "password": "right password"}).status, 201, "create")
 	addr := s.one.relay.Addr().String()
 	// greeted는 중계가 MariaDB의 첫 인사를 넘겨 줬는지다. 받지 않은 접속은 아무것도 받지 못하고 닫힌다.
 	open := func() (net.Conn, bool) {
