@@ -131,7 +131,7 @@ flowchart TB
 ```
 data/
   consensus/                 합의 저장소(etcd)의 기록. 계정, 키, 목록, 사용량이 여기 있다
-  mariadb/                   서비스 전용 MariaDB: data/(MariaDB 엔진의 사용자 DB), my.cnf(서비스가 만든 설정), mariadbd.log
+  mariadb/                   서비스 전용 MariaDB: data/(MariaDB 엔진의 사용자 DB), tmp/(임시 표), my.cnf(서비스가 만든 설정), mariadbd.log
   tls/                       `cloudinfra tls`가 만든 인증 기관과 서버 인증서 (ca.pem, ca-key.pem, cert.pem, key.pem)
   dbs/<계정 ID>/<DB ID>.db   SQLite 엔진의 사용자 데이터베이스
   blobs/<계정 ID>/<해시 앞 2자>/<해시>   파일 내용 (모든 노드에 같은 것이 있다)
@@ -972,7 +972,7 @@ sh pair_reset.sh                        # 푼다. 두 기기에서 한 번씩, �
 | `MARIADB_TLS_CA` | 위 인증서에 서명한 인증 기관의 인증서 파일. 자체 인증 기관을 쓸 때 준다. 주면 사용자가 `GET /v1/tls/ca`로 받을 수 있다 |
 
 - 필요한 것은 MariaDB 패키지뿐이다 (Termux: `pkg install mariadb`, 맥: `brew install mariadb`). 따로 띄우거나 계정을 만들 필요가 없다. 관리 계정의 비밀번호도 없다 (서비스가 유닉스 소켓으로 접속한다).
-- 데이터는 `DATA_DIR/mariadb`에 있다: `data/`(MariaDB의 데이터 폴더), `my.cnf`(서비스가 뜰 때마다 다시 쓴다. 고쳐도 남지 않는다), `mariadbd.log`.
+- 데이터는 `DATA_DIR/mariadb`에 있다: `data/`(MariaDB의 데이터 폴더), `tmp/`(임시 표. 기기의 임시 폴더를 쓰면 같은 기기의 다른 MariaDB와 서로 지우게 된다), `my.cnf`(서비스가 뜰 때마다 다시 쓴다. 고쳐도 남지 않는다), `mariadbd.log`.
 - 서비스를 내리면 MariaDB도 함께 내려간다. 서비스만 죽고 MariaDB가 남았으면 다음에 뜰 때 서비스가 먼저 내린다.
 - 여러 노드일 때는 노드끼리 `MARIADB_PORT`로 접속할 수 있어야 한다. 이 통신은 암호화하지 않는다. 내부망에서만 쓰고 밖에 열지 않는다.
 - 직접 접속의 중계는 `MARIADB_RELAY_BIND`(비우면 `HOST`)에서 듣는다. 다른 기기에서 붙으려면 내부망 주소를 준다. `HOST`까지 내부망 주소로 주면 HTTP API도 암호화 없이 열리므로, 서비스는 127.0.0.1에 두고 HTTPS는 Caddy로 받는다 (5.1.5).
